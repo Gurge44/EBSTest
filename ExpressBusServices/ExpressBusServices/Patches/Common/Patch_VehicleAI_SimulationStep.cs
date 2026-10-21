@@ -46,6 +46,12 @@ namespace ExpressBusServices.Patches.Common
         [UsedImplicitly]
         public static void PostSimulationStep(VehicleAI __instance, ushort vehicleID, ref Vehicle vehicleData)
         {
+            // disables collision bypass when the vehicle has been stopped for a long time
+            // bypassing collision is not a thing IRL
+            // CS devs added it to help prevent total gridlocks, but I prefer worse traffic for more realism
+            vehicleData.m_blockCounter = 0;
+            
+            // rest of the logic only applies to valid and moving buses and trams
             if (vehicleData.m_transportLine == 0 || (!(__instance is BusAI) && !(__instance is TramAI)) || vehicleData.m_targetBuilding == 0 || vehicleData.m_path == 0 || (vehicleData.m_flags & Vehicle.Flags.Stopped) != 0)
                 return;
             
@@ -71,16 +77,9 @@ namespace ExpressBusServices.Patches.Common
 
                     return;
                 }
-                
-                if (preparedSkip.RetryIn > 0) // checking in every simulation step is a waste of performance
-                {
-                    preparedSkip.RetryIn--;
-                    return;
-                }
 
                 // the game does 64 simulation steps per second
                 // vehicles are updated every 16th simulation frame, so 4 updates per second
-                preparedSkip.RetryIn = 12; // check every 3 seconds
             }
             else // tram
             {
@@ -109,7 +108,6 @@ namespace ExpressBusServices.Patches.Common
                     SkippedStop = currentApproachingStop,
                     FollowingStop = nextStop,
                     Path = path,
-                    RetryIn = 0,
                     SkipDecisionIsFinal = skipDecisionIsFinal
                 };
         }
@@ -160,7 +158,6 @@ namespace ExpressBusServices.Patches.Common
             public ushort SkippedStop;
             public ushort FollowingStop;
             public uint Path;
-            public int RetryIn;
             public bool SkipDecisionIsFinal;
         }
     }
