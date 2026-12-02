@@ -50,7 +50,7 @@ namespace ExpressBusServices.Patches.Common
 
             if (preparedSkip.Path != 0)
             {
-                if (vehicleData.m_targetBuilding == 0 || vehicleData.m_transportLine == 0)
+                if (vehicleData.m_targetBuilding == 0 || vehicleData.m_transportLine == 0 || (Singleton<PathManager>.instance.m_pathUnits.m_buffer[preparedSkip.Path].m_pathFindFlags & 8) != 0)
                 {
                     // returning to depot
                     Singleton<PathManager>.instance.ReleasePath(preparedSkip.Path);
