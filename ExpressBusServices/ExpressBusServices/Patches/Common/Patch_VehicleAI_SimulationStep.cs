@@ -49,11 +49,11 @@ namespace ExpressBusServices.Patches.Common
             if (vehicleData.m_transportLine == 0 || (!(__instance is BusAI) && !(__instance is TramAI)) || vehicleData.m_targetBuilding == 0 || vehicleData.m_path == 0 || vehicleData.m_leadingVehicle != 0 || (vehicleData.m_flags & Vehicle.Flags.Stopped) != 0)
                 return;
 
-            if (PreparedPaths[vehicleID].Path != 0) return; // already has a prepared path
+            PreparedPath preparedPath = PreparedPaths[vehicleID];
 
             if ((vehicleData.m_flags & Vehicle.Flags.Arriving) != 0)
             {
-                if (vehicleData.GetLastFrameVelocity() == Vector3.zero) // full stop
+                if (!preparedPath.SkippingStop && vehicleData.GetLastFrameVelocity() == Vector3.zero) // full stop
                 {
                     if (!DepartureChecker.CanSkipNextStop(ref vehicleData)) // this just checks if the vehicle is approaching an end-of-line stop (terminus)
                     {
@@ -70,6 +70,8 @@ namespace ExpressBusServices.Patches.Common
 
             // the game does 64 simulation steps per second
             // vehicles are updated every 16th simulation frame, so 4 updates per second
+            
+            if (preparedPath.Path != 0) return; // already has a prepared path
             
             CheckSkip(__instance, vehicleID, ref vehicleData);
         }
