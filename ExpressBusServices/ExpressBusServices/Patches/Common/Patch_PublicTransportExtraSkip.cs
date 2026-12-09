@@ -46,44 +46,48 @@ namespace ExpressBusServices.Patches.Common
                 return true;
             }
 
-            Patch_VehicleAI_SimulationStep.PreparedSkip preparedSkip = Patch_VehicleAI_SimulationStep.PreparedSkips[vehicleID];
+            Patch_VehicleAI_SimulationStep.PreparedPath preparedPath = Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID];
 
-            if (preparedSkip.Path != 0)
+            if (preparedPath.Path != 0)
             {
-                if (vehicleData.m_targetBuilding == 0 || vehicleData.m_transportLine == 0 || (Singleton<PathManager>.instance.m_pathUnits.m_buffer[preparedSkip.Path].m_pathFindFlags & 8) != 0)
+                if (vehicleData.m_targetBuilding == 0 || vehicleData.m_transportLine == 0 || (Singleton<PathManager>.instance.m_pathUnits.m_buffer[preparedPath.Path].m_pathFindFlags & 4) == 0)
                 {
-                    // returning to depot
-                    Singleton<PathManager>.instance.ReleasePath(preparedSkip.Path);
-                    Patch_VehicleAI_SimulationStep.PreparedSkips[vehicleID] = default;
+                    // returning to depot or pathfind failure
+                    Singleton<PathManager>.instance.ReleasePath(preparedPath.Path);
+                    Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID] = default;
                     return true;
                 }
 
-                if (!preparedSkip.SkipDecisionIsFinal) // if not passing the vehicle ahead
+                if (preparedPath.SkippingStop)
                 {
-                    TransportLineUtil.CountPassengersWaiting(vehicleData.m_targetBuilding, out int residents, out int tourists);
-                    __instance.GetBufferStatus(vehicleID, ref vehicleData, out _, out int passengers, out int capacity);
-                    
-                    if (residents + tourists > 0 && passengers < capacity)
+                    if (!preparedPath.SkipDecisionIsFinal) // if not passing the vehicle ahead
                     {
-                        // there was a skip path prepared, but since then, people arrived at the stop,
-                        // and the vehicle is not full, so stop normally and pick them up
-                        Singleton<PathManager>.instance.ReleasePath(preparedSkip.Path);
-                        Patch_VehicleAI_SimulationStep.PreparedSkips[vehicleID] = default;
-                        return true;
+                        TransportLineUtil.CountPassengersWaiting(vehicleData.m_targetBuilding, out int residents, out int tourists);
+                        __instance.GetBufferStatus(vehicleID, ref vehicleData, out _, out int passengers, out int capacity);
+                    
+                        if (residents + tourists > 0 && passengers < capacity)
+                        {
+                            // there was a skip path prepared, but since then, people arrived at the stop,
+                            // and the vehicle is not full, so stop normally and pick them up
+                            //Singleton<PathManager>.instance.ReleasePath(preparedPath.Path);
+                            //Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID] = default;
+                            // keep the path for later
+                            return true;
+                        }
                     }
-                }
                 
-                vehicleData.m_targetBuilding = preparedSkip.FollowingStop;
-                BusStopSkippingLookupTable.Notify_BusShouldSkipLoading(vehicleID);
-                var unloadParams = new object[] { vehicleID, vehicleData, preparedSkip.SkippedStop, preparedSkip.FollowingStop };
-                if (vehicleData.m_path != 0U) Singleton<PathManager>.instance.ReleasePath(vehicleData.m_path);
-                vehicleData.m_path = preparedSkip.Path;
-                vehicleData.m_flags |= Vehicle.Flags.WaitingPath;
-                AccessTools.Method(__instance.GetType(), "UnloadPassengers").Invoke(__instance, unloadParams);
-                AccessTools.Method(__instance.GetType(), "LoadPassengers").Invoke(__instance, unloadParams);
-                Patch_VehicleAI_SimulationStep.PreparedSkips[vehicleID] = default;
-                Patch_VehicleAI_SimulationStep.CheckSkip(__instance, vehicleID, ref vehicleData);
-                return false;
+                    vehicleData.m_targetBuilding = preparedPath.ToStop;
+                    BusStopSkippingLookupTable.Notify_BusShouldSkipLoading(vehicleID);
+                    var unloadParams = new object[] { vehicleID, vehicleData, preparedPath.FromStop, preparedPath.ToStop };
+                    if (vehicleData.m_path != 0U) Singleton<PathManager>.instance.ReleasePath(vehicleData.m_path);
+                    vehicleData.m_path = preparedPath.Path;
+                    vehicleData.m_flags |= Vehicle.Flags.WaitingPath;
+                    AccessTools.Method(__instance.GetType(), "UnloadPassengers").Invoke(__instance, unloadParams);
+                    AccessTools.Method(__instance.GetType(), "LoadPassengers").Invoke(__instance, unloadParams);
+                    Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID] = default;
+                    Patch_VehicleAI_SimulationStep.CheckSkip(__instance, vehicleID, ref vehicleData);
+                    return false;
+                }
             }
             
             return true;
@@ -245,10 +249,10 @@ namespace ExpressBusServices.Patches.Common
             if (aheadVehicle.m_transportLine == 0 || aheadVehicle.m_path == 0 || aheadVehicle.m_targetBuilding != currentApproachingStop)
                 return true;
             
-            Patch_VehicleAI_SimulationStep.PreparedSkip preparedSkip = Patch_VehicleAI_SimulationStep.PreparedSkips[aheadVehicleID];
+            Patch_VehicleAI_SimulationStep.PreparedPath preparedPath = Patch_VehicleAI_SimulationStep.PreparedPaths[aheadVehicleID];
             
             // if the vehicle ahead is skipping the next stop, and that decision won't change, this vehicle needs to stop to pick up the waiting passengers
-            if (preparedSkip.Path != 0 && preparedSkip.SkipDecisionIsFinal)
+            if (preparedPath.Path != 0 && preparedPath.SkippingStop && preparedPath.SkipDecisionIsFinal)
                 return true;
             
             // get the current load of the vehicle ahead and how many people will get off of it at the next stop
@@ -263,6 +267,98 @@ namespace ExpressBusServices.Patches.Common
             }
 
             return true;
+        }
+    }
+    
+    [HarmonyPatch]
+    [UsedImplicitly]
+    public static class TramAILoadPassengersPatch
+    {
+        [HarmonyTargetMethod]
+        [UsedImplicitly]
+        public static MethodBase TargetRelevantMethod()
+        {
+            return AccessTools.Method(typeof(TramAI), "LoadPassengers");
+        }
+
+        [HarmonyPrefix]
+        [UsedImplicitly]
+        public static void PreLoadPassengers(ushort vehicleID, ref Vehicle data, ushort currentStop, ushort nextStop)
+        {
+            if (currentStop == 0 || nextStop == 0 || data.m_transportLine == 0) return;
+
+            Patch_VehicleAI_SimulationStep.PreparedPath preparedPath = Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID];
+            if (preparedPath.Path == 0 || preparedPath.FromStop != currentStop || preparedPath.ToStop != nextStop) return;
+
+            if ((Singleton<PathManager>.instance.m_pathUnits.m_buffer[preparedPath.Path].m_pathFindFlags & 8) != 0)
+            {
+                Singleton<PathManager>.instance.ReleasePath(preparedPath.Path);
+                Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID] = default;
+                return;
+            }
+            
+            // next path is already prepared
+            if (data.m_path != 0U) Singleton<PathManager>.instance.ReleasePath(data.m_path);
+            data.m_path = preparedPath.Path;
+            data.m_flags |= Vehicle.Flags.WaitingPath;
+            Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID] = default;
+        }
+    }
+    
+    [HarmonyPatch]
+    [UsedImplicitly]
+    public static class BusAILoadPassengersPatch
+    {
+        [HarmonyTargetMethod]
+        [UsedImplicitly]
+        public static MethodBase TargetRelevantMethod()
+        {
+            return AccessTools.Method(typeof(BusAI), "LoadPassengers");
+        }
+
+        [HarmonyPrefix]
+        [UsedImplicitly]
+        public static void PreLoadPassengers(ushort vehicleID, ref Vehicle data, ushort currentStop, ushort nextStop)
+        {
+            if (currentStop == 0 || nextStop == 0 || data.m_transportLine == 0) return;
+
+            Patch_VehicleAI_SimulationStep.PreparedPath preparedPath = Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID];
+            if (preparedPath.Path == 0 || preparedPath.FromStop != currentStop || preparedPath.ToStop != nextStop) return;
+
+            if ((Singleton<PathManager>.instance.m_pathUnits.m_buffer[preparedPath.Path].m_pathFindFlags & 8) != 0)
+            {
+                Singleton<PathManager>.instance.ReleasePath(preparedPath.Path);
+                Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID] = default;
+                return;
+            }
+            
+            // next path is already prepared
+            if (data.m_path != 0U) Singleton<PathManager>.instance.ReleasePath(data.m_path);
+            data.m_path = preparedPath.Path;
+            data.m_flags |= Vehicle.Flags.WaitingPath;
+            Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID] = default;
+        }
+    }
+    
+    [HarmonyPatch]
+    [UsedImplicitly]
+    public static class VehicleUnspawnPatch
+    {
+        [HarmonyTargetMethod]
+        [UsedImplicitly]
+        public static MethodBase TargetRelevantMethod()
+        {
+            return AccessTools.Method(typeof(Vehicle), "Unspawn");
+        }
+
+        [HarmonyPrefix]
+        [UsedImplicitly]
+        public static void PreUnspawn(ushort vehicleID)
+        {
+            Patch_VehicleAI_SimulationStep.PreparedPath preparedPath = Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID];
+            if (preparedPath.Path == 0) return;
+            Singleton<PathManager>.instance.ReleasePath(preparedPath.Path);
+            Patch_VehicleAI_SimulationStep.PreparedPaths[vehicleID] = default;
         }
     }
 }

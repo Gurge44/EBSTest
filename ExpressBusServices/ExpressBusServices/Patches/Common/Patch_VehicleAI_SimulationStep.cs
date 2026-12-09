@@ -10,7 +10,7 @@ namespace ExpressBusServices.Patches.Common
     [UsedImplicitly]
     public class Patch_VehicleAI_SimulationStep
     {
-        public static readonly PreparedSkip[] PreparedSkips = new PreparedSkip[65536];
+        public static readonly PreparedPath[] PreparedPaths = new PreparedPath[65536];
         /*
          * Special thanks to klyte45 from TLM for letting me use this logic.
          */
@@ -46,48 +46,40 @@ namespace ExpressBusServices.Patches.Common
         [UsedImplicitly]
         public static void PostSimulationStep(VehicleAI __instance, ushort vehicleID, ref Vehicle vehicleData)
         {
-            if (vehicleData.m_transportLine == 0 || (!(__instance is BusAI) && !(__instance is TramAI)) || vehicleData.m_targetBuilding == 0 || vehicleData.m_path == 0 || (vehicleData.m_flags & Vehicle.Flags.Stopped) != 0)
+            if (vehicleData.m_transportLine == 0 || (!(__instance is BusAI) && !(__instance is TramAI)) || vehicleData.m_targetBuilding == 0 || vehicleData.m_path == 0 || vehicleData.m_leadingVehicle != 0 || (vehicleData.m_flags & Vehicle.Flags.Stopped) != 0)
                 return;
-            
-            ref PreparedSkip preparedSkip = ref PreparedSkips[vehicleID];
-                
-            if (preparedSkip.Path != 0) return; // already has a prepared path to skip the next stop
 
-            if (__instance is BusAI)
+            if (PreparedPaths[vehicleID].Path != 0) return; // already has a prepared path
+
+            if ((vehicleData.m_flags & Vehicle.Flags.Arriving) != 0)
             {
-                if ((vehicleData.m_flags & Vehicle.Flags.Arriving) != 0)
+                if (vehicleData.GetLastFrameVelocity() == Vector3.zero) // full stop
                 {
-                    if (vehicleData.GetLastFrameVelocity() == Vector3.zero) // full stop
+                    if (!DepartureChecker.CanSkipNextStop(ref vehicleData)) // this just checks if the vehicle is approaching an end-of-line stop (terminus)
                     {
-                        if (!DepartureChecker.CanSkipNextStop(ref vehicleData)) // this just checks if the vehicle is approaching an end-of-line stop (terminus)
-                        {
-                            // is arriving at terminus - don't do this because unbunching makes this look weird
-                            return;
-                        }
-                        
-                        // already at the stop segment but stuck behind another vehicle. IRL the driver simply opens the doors where it is and calls it a day.
-                        __instance.ArriveAtDestination(vehicleID, ref vehicleData);
+                        // is arriving at terminus - don't do this because unbunching makes this look weird
+                        return;
                     }
-
-                    return;
+                        
+                    // already at the stop segment but stuck behind another vehicle. IRL the driver simply opens the doors where it is and calls it a day.
+                    __instance.ArriveAtDestination(vehicleID, ref vehicleData);
                 }
 
-                // the game does 64 simulation steps per second
-                // vehicles are updated every 16th simulation frame, so 4 updates per second
+                return;
             }
-            else // tram
-            {
-                if ((vehicleData.m_flags & Vehicle.Flags.Leaving) == 0)
-                    return; // only check for skip when leaving a stop to prevent self-folding due to an unfinished path
-            }
+
+            // the game does 64 simulation steps per second
+            // vehicles are updated every 16th simulation frame, so 4 updates per second
             
             CheckSkip(__instance, vehicleID, ref vehicleData);
         }
 
         public static void CheckSkip(VehicleAI __instance, ushort vehicleID, ref Vehicle vehicleData)
         {
-            if (Patch_PublicTransportExtraSkip.ExtraSkippingIsDisallowed(__instance, vehicleID, ref vehicleData, out ushort currentApproachingStop, out bool skipDecisionIsFinal))
+            if (!DepartureChecker.CanSkipNextStop(ref vehicleData))
                 return;
+            
+            bool skip = !Patch_PublicTransportExtraSkip.ExtraSkippingIsDisallowed(__instance, vehicleID, ref vehicleData, out ushort currentApproachingStop, out bool skipDecisionIsFinal);
 
             if (!Singleton<PathManager>.instance.m_pathUnits.m_buffer[(int)vehicleData.m_path].GetLastPosition(out PathUnit.Position startPos))
                 return;
@@ -97,11 +89,12 @@ namespace ExpressBusServices.Patches.Common
             Vector3 endPos = Singleton<NetManager>.instance.m_nodes.m_buffer[nextStop].m_position;
 
             if (__instance is BusAI busAI ? PreparePathBus(busAI, startPos, endPos, true, false, out uint path) : PreparePathTram((TramAI)__instance, startPos, endPos, true, out path))
-                PreparedSkips[vehicleID] = new PreparedSkip
+                PreparedPaths[vehicleID] = new PreparedPath
                 {
-                    SkippedStop = currentApproachingStop,
-                    FollowingStop = nextStop,
+                    FromStop = currentApproachingStop,
+                    ToStop = nextStop,
                     Path = path,
+                    SkippingStop = skip,
                     SkipDecisionIsFinal = skipDecisionIsFinal
                 };
         }
@@ -147,11 +140,12 @@ namespace ExpressBusServices.Patches.Common
             return false;
         }
 
-        public struct PreparedSkip
+        public struct PreparedPath
         {
-            public ushort SkippedStop;
-            public ushort FollowingStop;
+            public ushort FromStop;
+            public ushort ToStop;
             public uint Path;
+            public bool SkippingStop;
             public bool SkipDecisionIsFinal;
         }
     }
