@@ -46,7 +46,7 @@ namespace ExpressBusServices.Patches.Common
         [UsedImplicitly]
         public static void PostSimulationStep(VehicleAI __instance, ushort vehicleID, ref Vehicle vehicleData)
         {
-            if (vehicleData.m_transportLine == 0 || (!(__instance is BusAI) && !(__instance is TramAI)) || vehicleData.m_targetBuilding == 0 || vehicleData.m_path == 0 || vehicleData.m_leadingVehicle != 0 || (vehicleData.m_flags & Vehicle.Flags.Stopped) != 0)
+            if (vehicleData.m_transportLine == 0 || (!(__instance is BusAI) && !(__instance is TramAI)) || vehicleData.m_targetBuilding == 0 || vehicleData.m_path == 0 || (vehicleData.m_leadingVehicle != 0 && vehicleData.m_trailingVehicle != 0) || (vehicleData.m_flags & Vehicle.Flags.Stopped) != 0)
                 return;
 
             PreparedPath preparedPath = PreparedPaths[vehicleID];
